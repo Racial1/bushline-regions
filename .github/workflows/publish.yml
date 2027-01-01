@@ -1,0 +1,46 @@
+name: Publish regions
+# Lives in the repository bushline-regions as .github/workflows/publish.yml. Edit it in Bushline's web/second/ and copy it over.
+# Once a day it compares the regions on this site with Bushline's list, and publishes only when they differ. Started by hand, it always publishes.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '41 9 * * *'
+permissions:
+  contents: write   # for published.txt
+  pages: write
+  id-token: write
+concurrency: site
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment:
+      name: github-pages
+      url: ${{ steps.d.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: Racial1/Bushline
+          ref: main
+          path: bushline
+          persist-credentials: false
+      - id: b
+        run: |
+          O=$(echo "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]'); LIVE=()
+          [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] || LIVE=(--live "https://$O.github.io/${GITHUB_REPOSITORY#*/}")
+          python3 bushline/web/build.py out/site --second --regions https://github.com/Racial1/Bushline/releases/download/trails "${LIVE[@]}"
+          [ ! -d out/site ] || echo "new=true" >> "$GITHUB_OUTPUT"
+      - if: steps.b.outputs.new == 'true'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: out/site
+      - if: steps.b.outputs.new == 'true'
+        id: d
+        uses: actions/deploy-pages@v4
+      # GitHub stops the daily run in a repository that hasn't changed for 60 days. This note of each publish is a change.
+      - if: steps.b.outputs.new == 'true'
+        run: |
+          { date -u +'Published %F %H:%M UTC'; python3 -c "import json;print('\n'.join(sorted(p['file'] for p in json.load(open('out/site/packs.json')))))"; } > published.txt
+          git config user.name 'github-actions[bot]'; git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add published.txt; git commit -qm 'Regions published'; git push -q
